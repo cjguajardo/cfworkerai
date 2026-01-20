@@ -116,7 +116,10 @@ export class CFWorkerAIRESTModel implements CFWorkerRESTModel {
 
     return {
       text: response.result.description ?? undefined,
-      usage: { promptTokens: 0, completionTokens: 0 },
+      usage: {
+        promptTokens: NaN,
+        completionTokens: NaN,
+      },
     };
   }
 

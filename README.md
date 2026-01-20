@@ -60,11 +60,12 @@ const result2 = await streamText( {
   } );
 
 // Image to text
+// Use 'use_rest: true' for models that require the REST API interface instead of the Chat interface (e.g. some multimodal models)
 const image = await fetch( 'https://cdn.pixabay.com/photo/2015/04/23/22/00/tree-736885__480.jpg' )
       .then( response => response.blob() )
 
 const result3 = await generateText( {
-  model: cfworkerai( model, { use_rest: true } ),
+  model: cfworkerai( '@cf/llava-hf/llava-1.5-7b-hf', { use_rest: true } ),
   messages: [
     {
       role: 'user',
