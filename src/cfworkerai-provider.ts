@@ -144,7 +144,7 @@ export function createCFWorkerAI(
     } );
 
   const createRESTModel = (
-    modelId: CFWorkerAIChatModelId,
+    modelId: CFWorkerAIRESTModelId,
     settings: CFWorkerAIRESTSettings = {},
   ) => new CFWorkerAIRESTModel( modelId, settings,
     {

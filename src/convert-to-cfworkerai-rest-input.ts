@@ -25,8 +25,10 @@ export function convertToCFWorkerAIRESTInput(
         case 'user': {
           const textPart = content.find( part => part.type === 'text' );
           const imagePart = content.find( part => part.type === 'image' );
-          args.prompt = textPart?.text;
-          if ( imagePart ) {
+          if ( textPart && textPart.type === 'text' ) {
+            args.prompt = textPart.text;
+          }
+          if ( imagePart && imagePart.type === 'image' ) {
             const instanceName = imagePart.image.constructor.name ?? '';
             if ( instanceName === 'Uint8Array' ) {
               // const _blob = new Blob( [imagePart.image as Uint8Array], { type: imagePart.mimeType } );

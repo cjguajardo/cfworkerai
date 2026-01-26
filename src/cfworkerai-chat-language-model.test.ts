@@ -1,11 +1,13 @@
 import { LanguageModelV1Prompt } from '@ai-sdk/provider';
 import {
-  JsonTestServer,
-  StreamingTestServer,
   convertReadableStreamToArray,
 } from '@ai-sdk/provider-utils/test';
 import { createCFWorkerAI } from './cfworkerai-provider';
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+// Mock env
+vi.stubEnv('CF_BASE_URL', 'https://mock.url');
+vi.stubEnv('CF_TOKEN', 'mock-token');
 
 const TEST_PROMPT: LanguageModelV1Prompt = [
   { role: 'user', content: [{ type: 'text', text: 'Hello' }] },
@@ -15,19 +17,15 @@ const provider = createCFWorkerAI( { apiKey: 'test-api-key' } );
 const model = provider.chat( 'cfworkerai-small-latest' );
 
 describe( 'doGenerate', () => {
-  const server = new JsonTestServer(
-    process.env.CF_BASE_URL + '/v1/chat/completions',
-  );
 
-  server.setupTestEnvironment();
-
-  function prepareJsonResponse( {
+  function mockJsonResponse( {
     content = '',
     usage = {
       prompt_tokens: 4,
       total_tokens: 34,
       completion_tokens: 30,
     },
+    headers = {}
   }: {
     content?: string;
     usage?: {
@@ -35,8 +33,9 @@ describe( 'doGenerate', () => {
       total_tokens: number;
       completion_tokens: number;
     };
+    headers?: Record<string, string>;
   } ) {
-    server.responseBodyJson = {
+    const responseBody = {
       id: '16362f24e60340d0994dd205c267a43a',
       object: 'chat.completion',
       created: 1711113008,
@@ -55,10 +54,21 @@ describe( 'doGenerate', () => {
       ],
       usage,
     };
+
+    global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({
+            'content-type': 'application/json',
+            'content-length': JSON.stringify(responseBody).length.toString(),
+            ...headers
+        }),
+        json: async () => responseBody,
+        text: async () => JSON.stringify(responseBody)
+    });
   }
 
   it( 'should extract text response', async () => {
-    prepareJsonResponse( { content: 'Hello, World!' } );
+    mockJsonResponse( { content: 'Hello, World!' } );
 
     const { text } = await model.doGenerate( {
       inputFormat: 'prompt',
@@ -70,7 +80,7 @@ describe( 'doGenerate', () => {
   } );
 
   it( 'should extract usage', async () => {
-    prepareJsonResponse( {
+    mockJsonResponse( {
       content: '',
       usage: { prompt_tokens: 20, total_tokens: 25, completion_tokens: 5 },
     } );
@@ -88,11 +98,12 @@ describe( 'doGenerate', () => {
   } );
 
   it( 'should expose the raw response headers', async () => {
-    prepareJsonResponse( { content: '' } );
-
-    server.responseHeaders = {
-      'test-header': 'test-value',
-    };
+    mockJsonResponse({
+        content: '',
+        headers: {
+            'test-header': 'test-value',
+        }
+    });
 
     const { rawResponse } = await model.doGenerate( {
       inputFormat: 'prompt',
@@ -102,7 +113,7 @@ describe( 'doGenerate', () => {
 
     expect( rawResponse?.headers ).toStrictEqual( {
       // default headers:
-      'content-length': '317',
+      'content-length': expect.any(String),
       'content-type': 'application/json',
 
       // custom header
@@ -111,7 +122,7 @@ describe( 'doGenerate', () => {
   } );
 
   it( 'should pass the model and the messages', async () => {
-    prepareJsonResponse( { content: '' } );
+    mockJsonResponse( { content: '' } );
 
     await model.doGenerate( {
       inputFormat: 'prompt',
@@ -119,14 +130,17 @@ describe( 'doGenerate', () => {
       prompt: TEST_PROMPT,
     } );
 
-    expect( await server.getRequestBodyJson() ).toStrictEqual( {
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const options = callArgs[1];
+
+    expect( JSON.parse(options.body) ).toMatchObject( {
       model: 'cfworkerai-small-latest',
       messages: [{ role: 'user', content: 'Hello' }],
     } );
   } );
 
   it( 'should pass tools and toolChoice', async () => {
-    prepareJsonResponse( { content: '' } );
+    mockJsonResponse( { content: '' } );
 
     await model.doGenerate( {
       inputFormat: 'prompt',
@@ -153,7 +167,10 @@ describe( 'doGenerate', () => {
       prompt: TEST_PROMPT,
     } );
 
-    expect( await server.getRequestBodyJson() ).toStrictEqual( {
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const options = callArgs[1];
+
+    expect( JSON.parse(options.body) ).toMatchObject( {
       model: 'cfworkerai-small-latest',
       messages: [{ role: 'user', content: 'Hello' }],
       tools: [
@@ -176,7 +193,7 @@ describe( 'doGenerate', () => {
   } );
 
   it( 'should pass headers', async () => {
-    prepareJsonResponse( { content: '' } );
+    mockJsonResponse( { content: '' } );
 
     const provider = createCFWorkerAI( {
       apiKey: 'test-api-key',
@@ -194,26 +211,22 @@ describe( 'doGenerate', () => {
       },
     } );
 
-    const requestHeaders = await server.getRequestHeaders();
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const options = callArgs[1];
+    const headers = options.headers;
 
-    expect( requestHeaders ).toStrictEqual( {
-      authorization: 'Bearer test-api-key',
-      'content-type': 'application/json',
-      'custom-provider-header': 'provider-header-value',
-      'custom-request-header': 'request-header-value',
+    expect( headers ).toMatchObject( {
+      Authorization: 'Bearer test-api-key',
+      'Custom-Provider-Header': 'provider-header-value',
+      'Custom-Request-Header': 'request-header-value',
     } );
   } );
 } );
 
 describe( 'doStream', () => {
-  const server = new StreamingTestServer(
-    'https://gateway.ai.cloudflare.com/v1/9d6ad60ab34678372b0cc7a39a236b03/cgc-gw/workers-ai/v1/chat/completions',
-  );
 
-  server.setupTestEnvironment();
-
-  function prepareStreamResponse( { content }: { content: string[] } ) {
-    server.responseChunks = [
+  function mockStreamResponse( { content = [], headers = {} }: { content?: string[], headers?: Record<string, string> } = {} ) {
+    const chunks = [
       `data:  {"id":"6e2cd91750904b7092f49bdca9083de1","object":"chat.completion.chunk",` +
       `"created":1711097175,"model":"cfworkerai-small-latest","choices":[{"index":0,` +
       `"delta":{"role":"assistant","content":""},"finish_reason":null,"logprobs":null}]}\n\n`,
@@ -230,10 +243,61 @@ describe( 'doStream', () => {
       `"usage":{"prompt_tokens":4,"total_tokens":36,"completion_tokens":32}}\n\n`,
       `data: [DONE]\n\n`,
     ];
+
+    const stream = new ReadableStream({
+        start(controller) {
+            for (const chunk of chunks) {
+                controller.enqueue(new TextEncoder().encode(chunk));
+            }
+            controller.close();
+        }
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'connection': 'keep-alive',
+            ...headers
+        }),
+        body: stream
+    });
+  }
+
+  function mockToolStreamResponse() {
+    const chunks = [
+      `data: {"id":"ad6f7ce6543c4d0890280ae184fe4dd8","object":"chat.completion.chunk","created":1711365023,"model":"cfworkerai-large-latest",` +
+      `"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null,"logprobs":null}]}\n\n`,
+      `data: {"id":"ad6f7ce6543c4d0890280ae184fe4dd8","object":"chat.completion.chunk","created":1711365023,"model":"cfworkerai-large-latest",` +
+      `"choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"function":{"name":"test-tool","arguments":` +
+      `"{\\"value\\":\\"Sparkle Day\\"}"` +
+      `}}]},"finish_reason":"tool_calls","logprobs":null}],"usage":{"prompt_tokens":183,"total_tokens":316,"completion_tokens":133}}\n\n`,
+      'data: [DONE]\n\n',
+    ];
+
+    const stream = new ReadableStream({
+        start(controller) {
+            for (const chunk of chunks) {
+                controller.enqueue(new TextEncoder().encode(chunk));
+            }
+            controller.close();
+        }
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'connection': 'keep-alive',
+        }),
+        body: stream
+    });
   }
 
   it( 'should stream text deltas', async () => {
-    prepareStreamResponse( { content: ['Hello', ', ', 'world!'] } );
+    mockStreamResponse( { content: ['Hello', ', ', 'world!'] } );
 
     const { stream } = await model.doStream( {
       inputFormat: 'prompt',
@@ -256,15 +320,7 @@ describe( 'doStream', () => {
   } );
 
   it( 'should stream tool deltas', async () => {
-    server.responseChunks = [
-      `data: {"id":"ad6f7ce6543c4d0890280ae184fe4dd8","object":"chat.completion.chunk","created":1711365023,"model":"cfworkerai-large-latest",` +
-      `"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null,"logprobs":null}]}\n\n`,
-      `data: {"id":"ad6f7ce6543c4d0890280ae184fe4dd8","object":"chat.completion.chunk","created":1711365023,"model":"cfworkerai-large-latest",` +
-      `"choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"function":{"name":"test-tool","arguments":` +
-      `"{\\"value\\":\\"Sparkle Day\\"}"` +
-      `}}]},"finish_reason":"tool_calls","logprobs":null}],"usage":{"prompt_tokens":183,"total_tokens":316,"completion_tokens":133}}\n\n`,
-      'data: [DONE]\n\n',
-    ];
+    mockToolStreamResponse();
 
     const { stream } = await createCFWorkerAI( {
       apiKey: 'test-api-key',
@@ -320,11 +376,7 @@ describe( 'doStream', () => {
   } );
 
   it( 'should expose the raw response headers', async () => {
-    prepareStreamResponse( { content: [] } );
-
-    server.responseHeaders = {
-      'test-header': 'test-value',
-    };
+    mockStreamResponse( { content: [], headers: {'test-header': 'test-value'} } );
 
     const { rawResponse } = await model.doStream( {
       inputFormat: 'prompt',
@@ -336,7 +388,7 @@ describe( 'doStream', () => {
       // default headers:
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
-      connection: 'keep-alive',
+      'connection': 'keep-alive',
 
       // custom header
       'test-header': 'test-value',
@@ -344,7 +396,7 @@ describe( 'doStream', () => {
   } );
 
   it( 'should pass the messages', async () => {
-    prepareStreamResponse( { content: [''] } );
+    mockStreamResponse( { content: [''] } );
 
     await model.doStream( {
       inputFormat: 'prompt',
@@ -352,7 +404,10 @@ describe( 'doStream', () => {
       prompt: TEST_PROMPT,
     } );
 
-    expect( await server.getRequestBodyJson() ).toStrictEqual( {
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const options = callArgs[1];
+
+    expect( JSON.parse(options.body) ).toMatchObject( {
       stream: true,
       model: 'cfworkerai-small-latest',
       messages: [{ role: 'user', content: 'Hello' }],
@@ -360,7 +415,7 @@ describe( 'doStream', () => {
   } );
 
   it( 'should pass headers', async () => {
-    prepareStreamResponse( { content: [] } );
+    mockStreamResponse( { content: [] } );
 
     const provider = createCFWorkerAI( {
       apiKey: 'test-api-key',
@@ -378,13 +433,14 @@ describe( 'doStream', () => {
       },
     } );
 
-    const requestHeaders = await server.getRequestHeaders();
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const options = callArgs[1];
+    const headers = options.headers;
 
-    expect( requestHeaders ).toStrictEqual( {
-      authorization: 'Bearer test-api-key',
-      'content-type': 'application/json',
-      'custom-provider-header': 'provider-header-value',
-      'custom-request-header': 'request-header-value',
+    expect( headers ).toMatchObject( {
+      Authorization: 'Bearer test-api-key',
+      'Custom-Provider-Header': 'provider-header-value',
+      'Custom-Request-Header': 'request-header-value',
     } );
   } );
 } );

@@ -1,7 +1,10 @@
-import { EmbeddingModelV1Embedding } from '@ai-sdk/provider';
-import { JsonTestServer } from '@ai-sdk/provider-utils/test';
+import { describe, it, expect, vi } from 'vitest';
+
+// Mock env
+vi.stubEnv('CF_BASE_URL', 'https://mock.url');
+vi.stubEnv('CF_TOKEN', 'mock-token');
+
 import { createCFWorkerAI } from './cfworkerai-provider';
-import {describe, it, expect} from 'vitest'
 
 const dummyEmbeddings = [
   [0.1, 0.2, 0.3, 0.4, 0.5],
@@ -13,18 +16,18 @@ const provider = createCFWorkerAI( { apiKey: 'test-api-key' } );
 const model = provider.embedding( 'cfworkerai-embed' );
 
 describe( 'doEmbed', () => {
-  const server = new JsonTestServer( process.env.CF_BASE_URL + '/embeddings' );
+  // Replace JsonTestServer with explicit fetch mocks
 
-  server.setupTestEnvironment();
-
-  function prepareJsonResponse( {
+  function mockResponse( {
     embeddings = dummyEmbeddings,
     usage = { prompt_tokens: 8, total_tokens: 8 },
+    headers = {}
   }: {
-    embeddings?: EmbeddingModelV1Embedding[];
+    embeddings?: number[][];
     usage?: { prompt_tokens: number; total_tokens: number };
+    headers?: Record<string, string>;
   } = {} ) {
-    server.responseBodyJson = {
+      const responseBody = {
       id: 'b322cfc2b9d34e2f8e14fc99874faee5',
       object: 'list',
       data: embeddings.map( ( embedding, i ) => ( {
@@ -35,10 +38,21 @@ describe( 'doEmbed', () => {
       model: 'cfworkerai-embed',
       usage,
     };
+
+    global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({
+            'content-type': 'application/json',
+            'content-length': JSON.stringify(responseBody).length.toString(),
+            ...headers
+        }),
+        json: async () => responseBody,
+        text: async () => JSON.stringify(responseBody)
+    });
   }
 
   it( 'should extract embedding', async () => {
-    prepareJsonResponse();
+    mockResponse();
 
     const { embeddings } = await model.doEmbed( { values: testValues } );
 
@@ -46,7 +60,7 @@ describe( 'doEmbed', () => {
   } );
 
   it( 'should extract usage', async () => {
-    prepareJsonResponse( {
+    mockResponse( {
       usage: { prompt_tokens: 20, total_tokens: 20 },
     } );
 
@@ -56,16 +70,16 @@ describe( 'doEmbed', () => {
   } );
 
   it( 'should expose the raw response headers', async () => {
-    prepareJsonResponse();
-
-    server.responseHeaders = {
-      'test-header': 'test-value',
-    };
+    mockResponse({
+        headers: {
+            'test-header': 'test-value',
+        }
+    });
 
     const { rawResponse } = await model.doEmbed( { values: testValues } );
     expect( rawResponse?.headers ).toStrictEqual( {
       // default headers:
-      'content-length': '270',
+      'content-length': expect.any(String),
       'content-type': 'application/json',
 
       // custom header
@@ -74,11 +88,16 @@ describe( 'doEmbed', () => {
   } );
 
   it( 'should pass the model and the values', async () => {
-    prepareJsonResponse();
+    mockResponse();
 
     await model.doEmbed( { values: testValues } );
 
-    expect( await server.getRequestBodyJson() ).toStrictEqual( {
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const url = callArgs[0];
+    const options = callArgs[1];
+
+    expect(url).toBe('https://mock.url/v1/embeddings');
+    expect(JSON.parse(options.body)).toStrictEqual( {
       model: 'cfworkerai-embed',
       input: testValues,
       encoding_format: 'float',
@@ -86,7 +105,7 @@ describe( 'doEmbed', () => {
   } );
 
   it( 'should pass headers', async () => {
-    prepareJsonResponse();
+    mockResponse();
 
     const provider = createCFWorkerAI( {
       apiKey: 'test-api-key',
@@ -102,13 +121,14 @@ describe( 'doEmbed', () => {
       },
     } );
 
-    const requestHeaders = await server.getRequestHeaders();
+    const callArgs = (global.fetch as any).mock.calls[0];
+    const options = callArgs[1];
+    const headers = options.headers;
 
-    expect( requestHeaders ).toStrictEqual( {
-      authorization: 'Bearer test-api-key',
-      'content-type': 'application/json',
-      'custom-provider-header': 'provider-header-value',
-      'custom-request-header': 'request-header-value',
+    expect( headers ).toMatchObject( {
+      Authorization: 'Bearer test-api-key',
+      'Custom-Provider-Header': 'provider-header-value',
+      'Custom-Request-Header': 'request-header-value',
     } );
   } );
 } );

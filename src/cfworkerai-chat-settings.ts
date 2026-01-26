@@ -5,6 +5,8 @@ export type CFWorkerAIChatModelId =
   | '@cf/google/gemma-2b-it-lora'
   | '@hf/google/gemma-7b-it'
   | '@cf/meta/llama-3-8b-instruct-awq'
+  | '@cf/meta/llama-3-8b-instruct'
+  | '@cf/meta/llama-3.1-8b-instruct'
   | '@cf/defog/sqlcoder-7b-2'
   | ( string & {} );
 

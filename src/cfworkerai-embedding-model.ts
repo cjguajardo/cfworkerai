@@ -69,7 +69,7 @@ export class CFWorkerAIEmbeddingModel implements EmbeddingModelV1<string> {
     }
 
     const { responseHeaders, value: response } = await postJsonToApi( {
-      url: `${this.config.baseURL}/embeddings`,
+      url: `${this.config.baseURL}/v1/embeddings`,
       headers: combineHeaders( this.config.headers(), headers ),
       body: {
         model: this.modelId,
